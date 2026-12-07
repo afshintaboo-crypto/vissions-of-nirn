@@ -134,13 +134,13 @@ function AuthScreen({ auth }) {
               type="password"
               value={dmCode}
               onChange={setDmCode}
-              placeholder="Enter afshin"
+              placeholder="Enter passphrase"
             />
             {err && <p className="warn">{err}</p>}
             <Btn kind="danger" type="submit" className="full-btn" disabled={busy || !dmCode.trim()}>
               {busy ? 'Unlocking Sanctum…' : 'Enter Dungeon Master Sanctum'}
             </Btn>
-            <p className="hint">Passphrase: <b>afshin</b></p>
+            <p className="hint">Who knows! Maybe Ma&apos;iq</p>
           </form>
         )}
       </div>
