@@ -1,22 +1,34 @@
 // ---------------------------------------------------------------
-// store.js - Real-time Supabase sync + Email/Password Auth + Roles
+// store.js - Passwordless Accounts (Name-only + DM) + Supabase Realtime
 // ---------------------------------------------------------------
 import { useSyncExternalStore } from 'react'
 import { supabase } from './supabase.js'
 import { emptyCharacter, deepMerge } from './model.js'
 import { makeSampleCharacters, SAMPLE_DM_NOTES } from './sampleCharacters.js'
 
+const ACCOUNT_KEY = 'nirn.account.v2'
+export const DM_CODE = 'afshin'
+
 const upgrade = (c) => deepMerge(emptyCharacter(), c)
+const slug = (s) => (s || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'adventurer'
+
+function loadSavedAccount() {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
 
 let state = {
-  authLoading: true,
+  authLoading: false,
   dataLoading: false,
-  user: null,
-  profile: null, // { id, email, display_name, role: 'player' | 'dm' }
-  profiles: [],  // DM-only: list of all user profiles for assigning characters
-  chars: {},     // id -> character object (with _ownerId)
-  dmNotes: {},   // charId -> string (DM-only)
-  customEquipment: [], // DM-only homebrew items
+  account: loadSavedAccount(), // { id, name, role: 'player' | 'dm' }
+  profiles: [], // all profiles from Supabase
+  chars: {},
+  dmNotes: {},
+  customEquipment: [],
   syncError: '',
 }
 
@@ -35,38 +47,30 @@ function teardownRealtime() {
   }
 }
 
-async function fetchProfile(user) {
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', user.id)
-    .maybeSingle()
-
-  if (data) return data
-  if (error) console.warn('Profile fetch:', error.message)
-  return {
-    id: user.id,
-    email: user.email || '',
-    display_name: user.user_metadata?.display_name || (user.email || '').split('@')[0],
-    role: 'player',
+export async function fetchProfiles() {
+  const { data, error } = await supabase.from('profiles').select('id, name, role').order('name')
+  if (!error && data) {
+    state = { ...state, profiles: data }
+    emit()
   }
+  return data || []
 }
 
 async function loadAllData() {
-  const user = state.user
-  if (!user) return
+  const acc = state.account
+  if (!acc) return
   state = { ...state, dataLoading: true, syncError: '' }
   emit()
 
   try {
-    const profile = await fetchProfile(user)
-    const isDm = profile.role === 'dm'
+    const isDm = acc.role === 'dm'
 
-    const { data: charRows, error: charErr } = await supabase
-      .from('characters')
-      .select('id, owner_id, data, updated_at')
-      .order('updated_at', { ascending: true })
+    let query = supabase.from('characters').select('id, owner_id, data, updated_at').order('updated_at', { ascending: true })
+    if (!isDm) {
+      query = query.eq('owner_id', acc.id)
+    }
 
+    const { data: charRows, error: charErr } = await query
     if (charErr) throw charErr
 
     const chars = {}
@@ -78,13 +82,13 @@ async function loadAllData() {
 
     let dmNotes = {}
     let customEquipment = []
-    let profiles = []
+    const profRes = await supabase.from('profiles').select('id, name, role').order('name')
+    const profiles = profRes.data || []
 
     if (isDm) {
-      const [notesRes, eqRes, profRes] = await Promise.all([
+      const [notesRes, eqRes] = await Promise.all([
         supabase.from('dm_notes').select('character_id, note'),
         supabase.from('dm_custom_equipment').select('id, data').order('created_at', { ascending: false }),
-        supabase.from('profiles').select('id, email, display_name, role').order('email', { ascending: true }),
       ])
       if (notesRes.data) {
         for (const n of notesRes.data) dmNotes[n.character_id] = n.note || ''
@@ -92,14 +96,10 @@ async function loadAllData() {
       if (eqRes.data) {
         customEquipment = eqRes.data.map((r) => r.data)
       }
-      if (profRes.data) {
-        profiles = profRes.data
-      }
     }
 
     state = {
       ...state,
-      profile,
       profiles,
       chars,
       dmNotes,
@@ -108,21 +108,22 @@ async function loadAllData() {
       syncError: '',
     }
     emit()
-    setupRealtime(isDm)
+    setupRealtime(acc)
   } catch (err) {
     console.error('Supabase load error:', err)
     state = {
       ...state,
       dataLoading: false,
-      syncError: err.message || 'Could not load data from Supabase. Make sure supabase_setup.sql was run.',
+      syncError: err.message || 'Could not reach Supabase. Make sure you ran the updated supabase_setup.sql.',
     }
     emit()
   }
 }
 
-function setupRealtime(isDm) {
+function setupRealtime(acc) {
   teardownRealtime()
-  const ch = supabase.channel('nirn-folio-realtime')
+  const isDm = acc.role === 'dm'
+  const ch = supabase.channel('nirn-folio-live')
 
   ch.on(
     'postgres_changes',
@@ -139,12 +140,28 @@ function setupRealtime(isDm) {
       }
       const row = payload.new
       if (!row?.id || !row?.data) return
+      if (!isDm && row.owner_id !== acc.id) {
+        // If unassigned away from this player, remove from local list
+        if (state.chars[row.id]) {
+          const chars = { ...state.chars }
+          delete chars[row.id]
+          state = { ...state, chars }
+          emit()
+        }
+        return
+      }
       if (pendingTimers.has(row.id) || recentlySaved.has(row.id)) return
       const c = upgrade(row.data)
       c._ownerId = row.owner_id || ''
       state = { ...state, chars: { ...state.chars, [row.id]: c } }
       emit()
     }
+  )
+
+  ch.on(
+    'postgres_changes',
+    { event: '*', schema: 'public', table: 'profiles' },
+    () => fetchProfiles()
   )
 
   if (isDm) {
@@ -189,62 +206,70 @@ function setupRealtime(isDm) {
         emit()
       }
     )
-
-    ch.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'profiles' },
-      async () => {
-        const { data } = await supabase.from('profiles').select('id, email, display_name, role').order('email')
-        if (data) { state = { ...state, profiles: data }; emit() }
-      }
-    )
   }
 
   ch.subscribe()
   channel = ch
 }
 
-// Initialize auth listener once on startup
-supabase.auth.getSession().then(({ data }) => {
-  state = { ...state, authLoading: false, user: data.session?.user || null }
+// Initial load if account is already remembered on this phone
+if (state.account) {
+  loadAllData()
+} else {
+  fetchProfiles()
+}
+
+// ---------- Account actions (No Email or Password!) ----------
+export async function joinAsPlayer(name) {
+  const clean = name.trim()
+  if (!clean) throw new Error('Please enter your name.')
+  const id = `player-${slug(clean)}`
+  const account = { id, name: clean, role: 'player' }
+
+  const { error } = await supabase
+    .from('profiles')
+    .upsert({ id, name: clean, role: 'player' })
+  if (error) throw error
+
+  localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account))
+  state = { ...state, account }
   emit()
-  if (data.session?.user) loadAllData()
-})
+  await loadAllData()
+  return account
+}
 
-supabase.auth.onAuthStateChange((_event, session) => {
-  const nextUser = session?.user || null
-  const prevId = state.user?.id
-  state = { ...state, authLoading: false, user: nextUser }
-  if (!nextUser) {
-    teardownRealtime()
-    state = { ...state, profile: null, profiles: [], chars: {}, dmNotes: {}, customEquipment: [], syncError: '' }
-    emit()
-  } else if (nextUser.id !== prevId) {
-    emit()
-    loadAllData()
+export async function enterExistingProfile(profile) {
+  const account = { id: profile.id, name: profile.name, role: profile.role }
+  localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account))
+  state = { ...state, account }
+  emit()
+  await loadAllData()
+  return account
+}
+
+export async function joinAsDm(code = '') {
+  if (DM_CODE && code.trim().toLowerCase() !== DM_CODE) {
+    throw new Error('Wrong DM passphrase.')
   }
-})
-
-// ---------- Auth actions ----------
-export async function signIn(email, password) {
-  const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
+  const account = { id: 'dm-afshin', name: 'Afshin', role: 'dm' }
+  const { error } = await supabase
+    .from('profiles')
+    .upsert({ id: account.id, name: account.name, role: 'dm' })
   if (error) throw error
-  return data
+
+  localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account))
+  state = { ...state, account }
+  emit()
+  await loadAllData()
+  return account
 }
 
-export async function signUp(email, password, displayName = '') {
-  const { data, error } = await supabase.auth.signUp({
-    email: email.trim(),
-    password,
-    options: { data: { display_name: displayName.trim() } },
-  })
-  if (error) throw error
-  return data
-}
-
-export async function signOut() {
+export function signOut() {
   teardownRealtime()
-  await supabase.auth.signOut()
+  localStorage.removeItem(ACCOUNT_KEY)
+  state = { ...state, account: null, chars: {}, dmNotes: {}, customEquipment: [], syncError: '' }
+  emit()
+  fetchProfiles()
 }
 
 export function refreshData() {
@@ -257,10 +282,10 @@ export function useAuth() {
   return {
     loading: s.authLoading,
     dataLoading: s.dataLoading,
-    user: s.user,
-    profile: s.profile,
-    role: s.profile?.role || 'player',
-    isDm: s.profile?.role === 'dm',
+    user: s.account,
+    profile: s.account,
+    role: s.account?.role || 'player',
+    isDm: s.account?.role === 'dm',
     profiles: s.profiles,
     syncError: s.syncError,
   }
@@ -286,7 +311,7 @@ export function useCustomEquipment() {
   return s.customEquipment || []
 }
 
-// ---------- Writing (optimistic + Supabase sync) ----------
+// ---------- Writing ----------
 function stripMeta(char) {
   const copy = { ...char }
   delete copy._ownerId
@@ -370,10 +395,10 @@ export async function deleteCustomEquipment(id) {
 
 export async function createCharacter(ownerIdOverride = null) {
   const c = emptyCharacter()
-  const ownerId = ownerIdOverride ?? (state.profile?.role === 'dm' ? null : state.user?.id || null)
+  const ownerId = ownerIdOverride ?? (state.account?.role === 'dm' ? null : state.account?.id || null)
   c._ownerId = ownerId || ''
-  if (!c.player && state.profile?.display_name && ownerId === state.user?.id) {
-    c.player = state.profile.display_name
+  if (!c.player && state.account?.name && ownerId === state.account?.id) {
+    c.player = state.account.name
   }
   state = { ...state, chars: { ...state.chars, [c.id]: c } }
   emit()

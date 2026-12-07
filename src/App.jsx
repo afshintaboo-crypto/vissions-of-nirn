@@ -1,14 +1,11 @@
 import React, { useEffect, useState } from 'react'
-import { useAuth, useCharacters, createCharacter, signIn, signUp, signOut, refreshData } from './store.js'
+import { useAuth, useCharacters, createCharacter, joinAsPlayer, enterExistingProfile, joinAsDm, signOut, refreshData } from './store.js'
 import CharacterSheet from './CharacterSheet.jsx'
 import { DmDashboard, DmTools } from './DmPanel.jsx'
 import { Banner } from './art.jsx'
 import { hpStatus } from './model.js'
 import { Btn, Field } from './ui.jsx'
 
-// Tiny router: the part after the # in the address decides the screen.
-//   #/             home          #/player        pick a character
-//   #/player/ID    player sheet  #/dm            DM dashboard   #/dm/ID  DM view of a sheet
 function useRoute() {
   const read = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)
   const [parts, setParts] = useState(read)
@@ -25,19 +22,7 @@ export default function App() {
   const auth = useAuth()
   const [roleRoute, id] = useRoute()
 
-  if (auth.loading) {
-    return (
-      <div className="page home">
-        <div className="hero">
-          <img src={`${import.meta.env.BASE_URL}art/watermark_astrolabe.png`} alt="" className="hero-wm" />
-          <h1>Nirn Adventurer's Folio</h1>
-          <p>Opening the Elder Scrolls…</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (!auth.user) return <AuthScreen />
+  if (!auth.user) return <AuthScreen auth={auth} />
 
   if (roleRoute === 'player' && id) {
     return <CharacterSheet charId={id} onBack={() => go('#/player')} backLabel="My Characters" />
@@ -47,32 +32,51 @@ export default function App() {
   return <Home auth={auth} />
 }
 
-function AuthScreen() {
-  const [mode, setMode] = useState('signin') // 'signin' | 'signup'
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+function AuthScreen({ auth }) {
+  const [tab, setTab] = useState('player') // 'player' | 'dm'
   const [name, setName] = useState('')
+  const [dmCode, setDmCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const [info, setInfo] = useState('')
 
-  const submit = async (e) => {
+  const playerProfiles = (auth.profiles || []).filter((p) => p.role !== 'dm')
+
+  const handlePlayer = async (e) => {
     e.preventDefault()
     setErr('')
-    setInfo('')
     setBusy(true)
     try {
-      if (mode === 'signin') {
-        await signIn(email, password)
-      } else {
-        const res = await signUp(email, password, name)
-        if (!res.session) {
-          setInfo('Account created! Check your email to confirm, then sign in.')
-          setMode('signin')
-        }
-      }
+      await joinAsPlayer(name)
+      go('#/player')
     } catch (ex) {
-      setErr(ex.message || 'Authentication failed.')
+      setErr(ex.message || 'Could not enter.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleExisting = async (p) => {
+    setErr('')
+    setBusy(true)
+    try {
+      await enterExistingProfile(p)
+      go('#/player')
+    } catch (ex) {
+      setErr(ex.message || 'Could not enter.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDm = async (e) => {
+    e.preventDefault()
+    setErr('')
+    setBusy(true)
+    try {
+      await joinAsDm(dmCode)
+      go('#/dm')
+    } catch (ex) {
+      setErr(ex.message || 'Could not enter DM Sanctum.')
     } finally {
       setBusy(false)
     }
@@ -87,29 +91,59 @@ function AuthScreen() {
       </div>
       <Banner />
 
-      <form className="section auth-card" onSubmit={submit}>
+      <div className="section auth-card">
         <div className="subtabs auth-tabs">
-          <button type="button" className={`subtab ${mode === 'signin' ? 'on' : ''}`} onClick={() => { setMode('signin'); setErr('') }}>
-            Sign In
+          <button type="button" className={`subtab ${tab === 'player' ? 'on' : ''}`} onClick={() => { setTab('player'); setErr('') }}>
+            ⚔ Player
           </button>
-          <button type="button" className={`subtab ${mode === 'signup' ? 'on' : ''}`} onClick={() => { setMode('signup'); setErr('') }}>
-            Create Account
+          <button type="button" className={`subtab ${tab === 'dm' ? 'on' : ''}`} onClick={() => { setTab('dm'); setErr('') }}>
+            🜲 Dungeon Master
           </button>
         </div>
 
-        {mode === 'signup' && (
-          <Field label="Your Name (e.g. Reza, Sara, Afshin)" value={name} onChange={setName} placeholder="Player name" />
+        {tab === 'player' ? (
+          <form onSubmit={handlePlayer}>
+            <Field
+              label="Enter Your Name (No password needed)"
+              value={name}
+              onChange={setName}
+              placeholder="e.g. Reza, Sara, Navid…"
+            />
+            {err && <p className="warn">{err}</p>}
+            <Btn kind="good" type="submit" className="full-btn" disabled={busy || !name.trim()}>
+              {busy ? 'Opening Folio…' : 'Enter as Player'}
+            </Btn>
+
+            {playerProfiles.length > 0 && (
+              <div className="existing-players">
+                <h4>Or tap your name</h4>
+                <div className="chip-row">
+                  {playerProfiles.map((p) => (
+                    <button key={p.id} type="button" className="chip" disabled={busy} onClick={() => handleExisting(p)}>
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </form>
+        ) : (
+          <form onSubmit={handleDm}>
+            <Field
+              label="DM Passphrase"
+              type="password"
+              value={dmCode}
+              onChange={setDmCode}
+              placeholder="Enter afshin"
+            />
+            {err && <p className="warn">{err}</p>}
+            <Btn kind="danger" type="submit" className="full-btn" disabled={busy || !dmCode.trim()}>
+              {busy ? 'Unlocking Sanctum…' : 'Enter Dungeon Master Sanctum'}
+            </Btn>
+            <p className="hint">Passphrase: <b>afshin</b></p>
+          </form>
         )}
-        <Field label="Email" type="email" value={email} onChange={setEmail} placeholder="adventurer@nirn.com" />
-        <Field label="Password" type="password" value={password} onChange={setPassword} placeholder="••••••••" />
-
-        {err && <p className="warn">{err}</p>}
-        {info && <div className="dossier-flash">{info}</div>}
-
-        <Btn kind="good" type="submit" className="full-btn" disabled={busy || !email || !password}>
-          {busy ? 'Opening Folio…' : mode === 'signin' ? 'Enter the Folio' : 'Create Player Account'}
-        </Btn>
-      </form>
+      </div>
     </div>
   )
 }
@@ -120,13 +154,13 @@ function Home({ auth }) {
       <header className="top-bar">
         <h1>Nirn Folio</h1>
         <span className="role-pill">{auth.isDm ? '🜲 DM' : '⚔ Player'}</span>
-        <Btn kind="small" onClick={signOut}>Sign Out</Btn>
+        <Btn kind="small" onClick={signOut}>Switch</Btn>
       </header>
 
       <div className="hero compact-hero">
         <img src={`${import.meta.env.BASE_URL}art/watermark_astrolabe.png`} alt="" className="hero-wm" />
         <h1>Nirn Adventurer's Folio</h1>
-        <p>Signed in as <b>{auth.profile?.display_name || auth.user.email}</b></p>
+        <p>Signed in as <b>{auth.profile?.name}</b></p>
       </div>
       <Banner />
 
@@ -172,8 +206,8 @@ function PlayerPicker({ auth }) {
     <div className="page">
       <header className="top-bar">
         <button className="back" onClick={() => go('#/')} aria-label="Home">‹</button>
-        <h1>My Characters</h1>
-        <Btn kind="small" onClick={signOut}>Sign Out</Btn>
+        <h1>{auth.profile?.name}'s Characters</h1>
+        <Btn kind="small" onClick={signOut}>Switch</Btn>
       </header>
 
       {auth.dataLoading && <p className="empty">Loading your folio…</p>}
@@ -187,7 +221,7 @@ function PlayerPicker({ auth }) {
               <div className="pick-text">
                 <b>{c.name}</b>
                 <small>{[c.race, c.class, `Lv ${c.level}`].filter(Boolean).join(' · ') || 'New Adventurer'}</small>
-                <small>Player: {c.player || auth.profile?.display_name || '—'}</small>
+                <small>Player: {c.player || auth.profile?.name || '—'}</small>
               </div>
               <span className={`badge ${st.key}`}>{c.hp.current}/{c.hp.max}</span>
             </button>
@@ -197,7 +231,7 @@ function PlayerPicker({ auth }) {
         {!auth.dataLoading && chars.length === 0 && (
           <div className="section">
             <p className="empty">
-              No character is assigned to your account yet. Create a new character below, or ask Afshin (the DM) to assign your hero to <b>{auth.user.email}</b>.
+              No character is assigned to <b>{auth.profile?.name}</b> yet. Create a new character below, or ask Afshin (the DM) to assign your hero to you.
             </p>
           </div>
         )}
@@ -220,8 +254,8 @@ function DmGate({ id, auth }) {
         </header>
         <div className="section">
           <h3>Restricted Area</h3>
-          <p className="warn">Your account ({auth.user.email}) has the Player role. Only the Dungeon Master account can access the DM Sanctum.</p>
-          <Btn onClick={() => go('#/')}>Return Home</Btn>
+          <p className="warn">You are currently entered as Player ({auth.profile?.name}). Tap Switch to enter as Dungeon Master.</p>
+          <Btn onClick={() => { signOut(); go('#/') }}>Switch Account</Btn>
         </div>
       </div>
     )

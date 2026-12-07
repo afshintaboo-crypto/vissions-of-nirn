@@ -205,6 +205,7 @@ function Tool({ title, children }) {
 
 function AssignOwnerTool({ char, notify }) {
   const { profiles } = useAuth()
+  const players = (profiles || []).filter((p) => p.role !== 'dm')
   return (
     <Tool title="Assigned Player Account">
       <Select
@@ -215,9 +216,9 @@ function AssignOwnerTool({ char, notify }) {
         }}
         options={[
           { value: '', label: '— Unassigned (DM only) —' },
-          ...(profiles || []).map((p) => ({
+          ...players.map((p) => ({
             value: p.id,
-            label: `${p.display_name || p.email} (${p.email})${p.role === 'dm' ? ' [DM]' : ''}`,
+            label: p.name,
           })),
         ]}
       />
