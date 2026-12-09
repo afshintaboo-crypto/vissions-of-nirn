@@ -1,16 +1,16 @@
 // ---------------------------------------------------------------
 // DmDossier.jsx - DM-ONLY Equipment & Magic Item Dossier + Item Forge
-// Never accessible from Player screens.
 // ---------------------------------------------------------------
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useDb } from './db.js'
 import { useCharacters, useCustomEquipment, addCustomEquipment, deleteCustomEquipment, patchCharacter } from './store.js'
 import { addDbEquipmentToChar, num, uid } from './model.js'
-import { Btn, Field, Select, TextArea, DeleteBtn } from './ui.jsx'
+import { Btn, Field, Select, TextArea, DeleteBtn, SearchInput, Badge, EmptyState } from './ui.jsx'
+import { Icon } from './icons.jsx'
 
 const KINDS = [
   ['all', 'All'],
-  ['custom', '⚒ DM Forge'],
+  ['custom', 'DM Forge'],
   ['weapon', 'Weapons'],
   ['armor', 'Armor'],
   ['potion', 'Potions'],
@@ -21,24 +21,45 @@ const KINDS = [
 const RARITIES = ['all', 'Common', 'Uncommon', 'Rare', 'Very Rare', 'Legendary', 'Artifact']
 
 export function DmDossier({ defaultCharId = '', onClose, inline = false, initialTab = 'browse' }) {
-  const [tab, setTab] = useState(initialTab) // 'browse' | 'forge'
+  const [tab, setTab] = useState(initialTab)
+
+  useEffect(() => {
+    setTab(initialTab)
+  }, [initialTab])
+
+  useEffect(() => {
+    if (inline || !onClose) return
+    const onKey = (e) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [inline, onClose])
+
   const content = (
-    <div className={inline ? 'dossier-inline' : 'modal modal-wide'} onClick={(e) => e.stopPropagation()}>
-      <header className="modal-head dm-head">
-        <div>
-          <h3>🜲 DM Equipment Dossier</h3>
-          <small>Vault of Tamriel · Deduplicated Armory &amp; Homebrew Forge</small>
+    <div className={inline ? 'panel dossier-inline' : 'modal modal-wide'} onClick={(e) => e.stopPropagation()}>
+      <header className="modal-head">
+        <div className="modal-head-title">
+          <Icon name="crown" size={17} className="txt-gold" />
+          <div>
+            <h3>DM Equipment Dossier</h3>
+            <small>Vault of Tamriel · Deduplicated Armory &amp; Homebrew Forge</small>
+          </div>
         </div>
-        {onClose && <button type="button" className="modal-close" onClick={onClose} aria-label="Close">✕</button>}
+        {onClose && (
+          <button type="button" className="modal-close" onClick={onClose} aria-label="Close">
+            <Icon name="close" size={16} />
+          </button>
+        )}
       </header>
 
-      <div className="subtabs">
-        <button type="button" className={`subtab ${tab === 'browse' ? 'on' : ''}`} onClick={() => setTab('browse')}>
-          📜 Browse Dossier
-        </button>
-        <button type="button" className={`subtab ${tab === 'forge' ? 'on' : ''}`} onClick={() => setTab('forge')}>
-          ⚒ Forge New Item
-        </button>
+      <div className="dossier-subbar">
+        <div className="seg">
+          <button type="button" className={`seg-btn ${tab === 'browse' ? 'on' : ''}`} onClick={() => setTab('browse')}>
+            <Icon name="journal" size={13} /> Browse Dossier
+          </button>
+          <button type="button" className={`seg-btn ${tab === 'forge' ? 'on' : ''}`} onClick={() => setTab('forge')}>
+            <Icon name="forge" size={13} /> Forge New Item
+          </button>
+        </div>
       </div>
 
       {tab === 'browse' ? (
@@ -50,7 +71,7 @@ export function DmDossier({ defaultCharId = '', onClose, inline = false, initial
   )
 
   if (inline) return content
-  return <div className="modal-backdrop" onClick={onClose}>{content}</div>
+  return <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label="DM Equipment Dossier">{content}</div>
 }
 
 function DossierBrowser({ defaultCharId }) {
@@ -92,7 +113,7 @@ function DossierBrowser({ defaultCharId }) {
     patchCharacter(cid, (d) => {
       addDbEquipmentToChar(d, it, dest === 'auto' ? undefined : dest)
     })
-    const extra = (dest === 'weapons' || (dest === 'auto' && it.kind === 'weapon')) ? ' (+ Combat Attack!)' : ''
+    const extra = (dest === 'weapons' || (dest === 'auto' && it.kind === 'weapon')) ? ' (+ Combat Attack)' : ''
     setFlash(`Granted "${it.name}" to ${charName}${extra}`)
     setTimeout(() => setFlash(''), 3200)
   }
@@ -101,13 +122,13 @@ function DossierBrowser({ defaultCharId }) {
     <>
       <div className="dossier-target">
         <Select
-          label="Grant to Player"
+          label="Grant to Character"
           value={targetChar}
           onChange={setTargetChar}
           options={chars.map((c) => ({ value: c.id, label: `${c.name} (${c.player || '—'})` }))}
         />
         <Select
-          label="Place into"
+          label="Destination Slot"
           value={dest}
           onChange={setDest}
           options={[
@@ -121,57 +142,65 @@ function DossierBrowser({ defaultCharId }) {
         />
       </div>
 
-      {flash && <div className="dossier-flash">{flash}</div>}
+      {flash && (
+        <div className="alert-box good mx-md mt-sm">
+          <Icon name="checkCircle" size={14} /> {flash}
+        </div>
+      )}
 
       <div className="modal-filters">
-        <input
-          className="search-input"
-          placeholder={`Search ${allItems.length.toLocaleString()} unique items…`}
+        <SearchInput
           value={q}
-          onChange={(e) => { setQ(e.target.value); setLimit(40) }}
+          placeholder={`Search ${allItems.length.toLocaleString()} unique items…`}
+          onChange={(v) => { setQ(v); setLimit(40) }}
         />
-        <div className="pill-tabs">
+        <div className="chip-row">
           {KINDS.map(([k, lbl]) => (
-            <button key={k} type="button" className={`chip ${kind === k ? 'on' : ''}`} onClick={() => { setKind(k); setLimit(40) }}>{lbl}</button>
+            <button key={k} type="button" className={`chip ${kind === k ? 'on' : ''}`} onClick={() => { setKind(k); setLimit(40) }}>
+              {lbl}
+            </button>
           ))}
         </div>
         <div className="filter-row">
-          <select value={rarity} onChange={(e) => { setRarity(e.target.value); setLimit(40) }}>
+          <select value={rarity} onChange={(e) => { setRarity(e.target.value); setLimit(40) }} aria-label="Filter by rarity">
             {RARITIES.map((r) => <option key={r} value={r}>{r === 'all' ? 'All Rarities' : r}</option>)}
           </select>
-          <label className="check compact-check">
+          <label className="check inline-check">
             <input type="checkbox" checked={magicOnly} onChange={(e) => { setMagicOnly(e.target.checked); setLimit(40) }} />
             <span>Magical only</span>
           </label>
+          {!loading && <span className="num muted-inline ml-auto">{filtered.length.toLocaleString()} entries</span>}
         </div>
-        {!loading && <p className="hint-inline">{filtered.length.toLocaleString()} unique entries</p>}
       </div>
 
       <div className="modal-body">
-        {loading && <p className="empty">Unlocking the Imperial Armory…</p>}
-        {error && <p className="warn">{error}</p>}
+        {loading && <div className="loading-strip"><Icon name="refresh" size={15} className="spin" /> Unlocking the Imperial Armory…</div>}
+        {error && <p className="alert-box danger"><Icon name="warn" size={14} /> {error}</p>}
         {!loading && filtered.slice(0, limit).map((it, idx) => {
           const rowKey = `${it.id}-${idx}`
           const isOpen = expanded === rowKey
           const rarityKey = (it.rarity || 'common').toLowerCase().replace(/\s+/g, '-')
           return (
-            <div className={`comp-card rarity-${rarityKey}`} key={rowKey}>
+            <div className={`comp-card rarity-${rarityKey} ${isOpen ? 'open' : ''}`} key={rowKey}>
               <div className="comp-top" onClick={() => setExpanded(isOpen ? null : rowKey)}>
                 <div className="comp-title">
-                  <b>{it.name} {it.custom && <span className="hb-pill">DM Forge</span>}</b>
-                  <small>
+                  <div className="comp-name-row">
+                    <b>{it.name}</b>
+                    {it.custom && <Badge tone="gold" icon="forge">DM Forge</Badge>}
                     <span className={`rarity-pill ${rarityKey}`}>{it.rarity || 'Common'}</span>
-                    {' · '}{it.category}
+                  </div>
+                  <small className="num">
+                    {it.category}
                     {it.damage ? ` · ${it.damage} ${it.damageType || ''}` : ''}
                     {it.acDisplay ? ` · AC ${it.acDisplay}` : ''}
                     {it.attunement ? ' · Attunement' : ''}
                   </small>
                 </div>
-                <Btn kind="small good" onClick={(e) => { e.stopPropagation(); give(it) }}>＋ Give</Btn>
+                <Btn kind="gold small" icon="plus" onClick={(e) => { e.stopPropagation(); give(it) }}>Give</Btn>
               </div>
               {isOpen && (
                 <div className="comp-detail">
-                  <div className="comp-meta">
+                  <div className="spell-detail-meta num">
                     {it.weight > 0 && <span><b>Weight:</b> {it.weight} lb</span>}
                     {it.cost && <span><b>Value:</b> {it.cost} gp</span>}
                     {it.properties?.length > 0 && <span><b>Properties:</b> {it.properties.join(', ')}</span>}
@@ -188,9 +217,13 @@ function DossierBrowser({ defaultCharId }) {
           )
         })}
         {filtered.length > limit && (
-          <Btn kind="add" onClick={() => setLimit((l) => l + 50)}>Show more ({filtered.length - limit} remaining)</Btn>
+          <Btn kind="add" onClick={() => setLimit((l) => l + 50)}>
+            Show more ({(filtered.length - limit).toLocaleString()} remaining)
+          </Btn>
         )}
-        {!loading && filtered.length === 0 && <p className="empty">Nothing in the dossier matches that search.</p>}
+        {!loading && filtered.length === 0 && (
+          <EmptyState icon="search" title="Nothing in the dossier matches that search" />
+        )}
       </div>
     </>
   )
@@ -246,10 +279,12 @@ export function ForgeItemForm({ onCreated }) {
     if (kind === 'armor') {
       item.acBase = num(acBase, 10)
       item.armorCategory = armorCategory
-      item.acDisplay = armorCategory === 'shield' ? `+${item.acBase}` : `${item.acBase}${armorCategory === 'heavy' ? '' : armorCategory === 'medium' ? ' + DEX (max 2)' : ' + DEX'}`
+      item.acDisplay = armorCategory === 'shield'
+        ? `+${item.acBase}`
+        : `${item.acBase}${armorCategory === 'heavy' ? '' : armorCategory === 'medium' ? ' + DEX (max 2)' : ' + DEX'}`
     }
     addCustomEquipment(item)
-    setSavedMsg(`Added "${item.name}" to the Dossier!`)
+    setSavedMsg(`Forged "${item.name}" and added it to the Dossier.`)
     setName('')
     setDesc('')
     setTimeout(() => {
@@ -260,18 +295,21 @@ export function ForgeItemForm({ onCreated }) {
 
   return (
     <form className="forge-form" onSubmit={submit}>
-      {savedMsg && <div className="dossier-flash">{savedMsg}</div>}
-      <p className="hint left">Introduce a custom Weapon, Armor, Potion, Magic Item, or Gear piece to the Dossier.</p>
+      {savedMsg && <div className="alert-box good"><Icon name="checkCircle" size={14} /> {savedMsg}</div>}
+      <p className="muted-inline">Craft a custom Weapon, Armor, Potion, Magic Item, or Gear piece and store it in your live campaign Dossier.</p>
 
-      <div className="pill-tabs forge-kinds">
+      <div className="chip-row">
         {[
-          ['weapon', '⚔ Weapon'],
-          ['armor', '🛡 Armor'],
-          ['potion', '⚗ Potion'],
-          ['magicItem', '✦ Magic Item'],
-          ['gear', '🎒 Gear'],
-        ].map(([k, lbl]) => (
-          <button key={k} type="button" className={`chip ${kind === k ? 'on' : ''}`} onClick={() => setKind(k)}>{lbl}</button>
+          ['weapon', 'Weapon', 'weapon'],
+          ['armor', 'Armor', 'armor'],
+          ['potion', 'Potion', 'potion'],
+          ['magicItem', 'Magic Item', 'magic'],
+          ['gear', 'Gear', 'inventory'],
+        ].map(([k, lbl, ico]) => (
+          <button key={k} type="button" className={`chip ${kind === k ? 'on' : ''}`} onClick={() => setKind(k)}>
+            <Icon name={ico} size={13} />
+            <span>{lbl}</span>
+          </button>
         ))}
       </div>
 
@@ -280,20 +318,22 @@ export function ForgeItemForm({ onCreated }) {
         <Select label="Rarity" value={rarity} onChange={setRarity} options={RARITIES.filter((r) => r !== 'all')} />
         <Field label="Weight (lb)" type="number" value={weight} onChange={setWeight} />
         <Field label="Value (Septims / gp)" value={cost} onChange={setCost} placeholder="e.g. 500" />
-        <label className="check">
-          <input type="checkbox" checked={kind === 'magicItem' ? true : magical} disabled={kind === 'magicItem'} onChange={(e) => setMagical(e.target.checked)} />
-          <span>Magical</span>
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={attunement} onChange={(e) => setAttunement(e.target.checked)} />
-          <span>Requires Attunement</span>
-        </label>
+        <div className="forge-checks">
+          <label className="check">
+            <input type="checkbox" checked={kind === 'magicItem' ? true : magical} disabled={kind === 'magicItem'} onChange={(e) => setMagical(e.target.checked)} />
+            <span>Magical</span>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={attunement} onChange={(e) => setAttunement(e.target.checked)} />
+            <span>Attunement</span>
+          </label>
+        </div>
       </div>
 
       {kind === 'weapon' && (
         <div className="grid3">
           <Field label="Damage" value={damage} onChange={setDamage} placeholder="1d8" />
-          <Field label="Type" value={damageType} onChange={setDamageType} placeholder="Slashing" />
+          <Field label="Damage Type" value={damageType} onChange={setDamageType} placeholder="Slashing" />
           <Field label="Range (ft)" type="number" value={range} onChange={setRange} />
         </div>
       )}
@@ -305,8 +345,10 @@ export function ForgeItemForm({ onCreated }) {
         </div>
       )}
 
-      <TextArea label="Description & Special Effects" rows={4} value={desc} onChange={setDesc} placeholder="Describe enchantments, charges, or lore…" />
-      <Btn kind="good" type="submit" className="full-btn">⚒ Add to Dossier Catalog</Btn>
+      <TextArea label="Description & Special Effects" rows={4} value={desc} onChange={setDesc} placeholder="Describe enchantments, charges, or Tamrielic lore…" />
+      <Btn kind="gold" icon="forge" type="submit" className="full-btn" disabled={!name.trim()}>
+        Forge &amp; Add to Dossier
+      </Btn>
     </form>
   )
 }

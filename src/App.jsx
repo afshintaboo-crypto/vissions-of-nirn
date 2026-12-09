@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react'
-import { useAuth, useCharacters, createCharacter, joinAsPlayer, enterExistingProfile, joinAsDm, signOut, refreshData } from './store.js'
+import {
+  useAuth, useCharacters, createCharacter, joinAsPlayer,
+  enterExistingProfile, joinAsDm, signOut, refreshData,
+} from './store.js'
 import CharacterSheet from './CharacterSheet.jsx'
 import { DmDashboard, DmTools } from './DmPanel.jsx'
-import { Banner } from './art.jsx'
-import { hpStatus } from './model.js'
-import { Btn, Field } from './ui.jsx'
+import { hpStatus, num, clamp, STANDINGS } from './model.js'
+import { Btn, Field, Divider, Badge, EmptyState } from './ui.jsx'
+import { Icon, AstrolabeCrest } from './icons.jsx'
 
 function useRoute() {
   const read = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)
@@ -20,15 +23,22 @@ const go = (path) => { window.location.hash = path }
 
 export default function App() {
   const auth = useAuth()
-  const [roleRoute, id] = useRoute()
+  const [roleRoute, id, tabParam] = useRoute()
 
   if (!auth.user) return <AuthScreen auth={auth} />
 
   if (roleRoute === 'player' && id) {
-    return <CharacterSheet charId={id} onBack={() => go('#/player')} backLabel="My Characters" />
+    return (
+      <CharacterSheet
+        charId={id}
+        initialTab={tabParam}
+        onBack={() => go('#/player')}
+        backLabel="Roster"
+      />
+    )
   }
   if (roleRoute === 'player') return <PlayerPicker auth={auth} />
-  if (roleRoute === 'dm') return <DmGate id={id} auth={auth} />
+  if (roleRoute === 'dm') return <DmGate id={id} tabParam={tabParam} auth={auth} />
   return <Home auth={auth} />
 }
 
@@ -83,66 +93,95 @@ function AuthScreen({ auth }) {
   }
 
   return (
-    <div className="page home">
-      <div className="hero">
-        <img src={`${import.meta.env.BASE_URL}art/watermark_astrolabe.png`} alt="" className="hero-wm" />
-        <h1>Nirn Adventurer's Folio</h1>
-        <p>Live Campaign Sheets · Synchronized Across Tamriel</p>
-      </div>
-      <Banner />
-
-      <div className="section auth-card">
-        <div className="subtabs auth-tabs">
-          <button type="button" className={`subtab ${tab === 'player' ? 'on' : ''}`} onClick={() => { setTab('player'); setErr('') }}>
-            ⚔ Player
-          </button>
-          <button type="button" className={`subtab ${tab === 'dm' ? 'on' : ''}`} onClick={() => { setTab('dm'); setErr('') }}>
-            🜲 Dungeon Master
-          </button>
+    <div className="shell auth-shell">
+      <div className="auth-stage">
+        <div className="hero-crest">
+          <AstrolabeCrest size={54} className="crest-svg" />
+          <span className="hero-kicker">Tamriel Campaign Companion</span>
+          <h1>Nirn Adventurer&apos;s Folio</h1>
+          <p className="hero-sub">Synchronized Character Sheets &amp; Dungeon Master Sanctum</p>
         </div>
 
-        {tab === 'player' ? (
-          <form onSubmit={handlePlayer}>
-            <Field
-              label="Enter Your Name (No password needed)"
-              value={name}
-              onChange={setName}
-              placeholder="e.g. Reza, Sara, Navid…"
-            />
-            {err && <p className="warn">{err}</p>}
-            <Btn kind="good" type="submit" className="full-btn" disabled={busy || !name.trim()}>
-              {busy ? 'Opening Folio…' : 'Enter as Player'}
-            </Btn>
+        <Divider />
 
-            {playerProfiles.length > 0 && (
-              <div className="existing-players">
-                <h4>Or tap your name</h4>
-                <div className="chip-row">
-                  {playerProfiles.map((p) => (
-                    <button key={p.id} type="button" className="chip" disabled={busy} onClick={() => handleExisting(p)}>
-                      {p.name}
-                    </button>
-                  ))}
+        <div className="panel auth-panel">
+          <div className="seg auth-seg" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'player'}
+              className={`seg-btn ${tab === 'player' ? 'on' : ''}`}
+              onClick={() => { setTab('player'); setErr('') }}
+            >
+              <Icon name="combat" size={14} />
+              <span>Player</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'dm'}
+              className={`seg-btn ${tab === 'dm' ? 'on' : ''}`}
+              onClick={() => { setTab('dm'); setErr('') }}
+            >
+              <Icon name="crown" size={14} />
+              <span>Dungeon Master</span>
+            </button>
+          </div>
+
+          {tab === 'player' ? (
+            <form className="auth-form" onSubmit={handlePlayer}>
+              <Field
+                label="Player Name (No Password Required)"
+                value={name}
+                onChange={setName}
+                placeholder="e.g. Reza, Sara, Navid…"
+                autoFocus
+              />
+              {err && <p className="alert-box danger"><Icon name="warn" size={14} /> {err}</p>}
+              <Btn kind="gold" type="submit" className="full-btn" disabled={busy || !name.trim()}>
+                {busy ? 'Opening Folio…' : 'Enter as Player'}
+              </Btn>
+
+              {playerProfiles.length > 0 && (
+                <div className="existing-players">
+                  <Divider label="Or Select Existing Player" />
+                  <div className="chip-row center">
+                    {playerProfiles.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="chip"
+                        disabled={busy}
+                        onClick={() => handleExisting(p)}
+                      >
+                        <Icon name="user" size={12} />
+                        <span>{p.name}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
-          </form>
-        ) : (
-          <form onSubmit={handleDm}>
-            <Field
-              label="DM Passphrase"
-              type="password"
-              value={dmCode}
-              onChange={setDmCode}
-              placeholder="Enter passphrase"
-            />
-            {err && <p className="warn">{err}</p>}
-            <Btn kind="danger" type="submit" className="full-btn" disabled={busy || !dmCode.trim()}>
-              {busy ? 'Unlocking Sanctum…' : 'Enter Dungeon Master Sanctum'}
-            </Btn>
-            <p className="hint">Who knows! Maybe Ma&apos;iq</p>
-          </form>
-        )}
+              )}
+            </form>
+          ) : (
+            <form className="auth-form" onSubmit={handleDm}>
+              <Field
+                label="DM Passphrase"
+                type="password"
+                value={dmCode}
+                onChange={setDmCode}
+                placeholder="Enter passphrase"
+                autoFocus
+              />
+              {err && <p className="alert-box danger"><Icon name="warn" size={14} /> {err}</p>}
+              <Btn kind="danger" type="submit" className="full-btn" disabled={busy || !dmCode.trim()}>
+                {busy ? 'Unlocking Sanctum…' : 'Enter Dungeon Master Sanctum'}
+              </Btn>
+              <p className="hint-note">Who knows! Maybe Ma&apos;iq</p>
+            </form>
+          )}
+        </div>
+
+        <p className="footer-note">Live cloud sync via Supabase · Offline PWA ready</p>
       </div>
     </div>
   )
@@ -150,40 +189,67 @@ function AuthScreen({ auth }) {
 
 function Home({ auth }) {
   return (
-    <div className="page home">
-      <header className="top-bar">
-        <h1>Nirn Folio</h1>
-        <span className="role-pill">{auth.isDm ? '🜲 DM' : '⚔ Player'}</span>
-        <Btn kind="small" onClick={signOut}>Switch</Btn>
+    <div className="shell">
+      <header className="app-bar">
+        <div className="app-bar-inner">
+          <div className="brand-lockup">
+            <Icon name="diamond" size={16} className="txt-gold" />
+            <span className="brand-title">Nirn Folio</span>
+          </div>
+          <div className="app-bar-right">
+            <Badge tone={auth.isDm ? 'gold' : 'silver'} icon={auth.isDm ? 'crown' : 'combat'}>
+              {auth.isDm ? 'Dungeon Master' : auth.profile?.name}
+            </Badge>
+            <Btn kind="ghost small" icon="signOut" onClick={signOut}>Switch</Btn>
+          </div>
+        </div>
       </header>
 
-      <div className="hero compact-hero">
-        <img src={`${import.meta.env.BASE_URL}art/watermark_astrolabe.png`} alt="" className="hero-wm" />
-        <h1>Nirn Adventurer's Folio</h1>
-        <p>Signed in as <b>{auth.profile?.name}</b></p>
-      </div>
-      <Banner />
-
-      {auth.syncError && (
-        <div className="section">
-          <p className="warn">{auth.syncError}</p>
-          <Btn kind="small" onClick={refreshData}>Retry Sync</Btn>
+      <main className="page narrow-page">
+        <div className="hero-crest compact">
+          <AstrolabeCrest size={44} className="crest-svg" />
+          <h1>Nirn Adventurer&apos;s Folio</h1>
+          <p className="hero-sub">Signed in as <b>{auth.profile?.name}</b></p>
         </div>
-      )}
 
-      <button className="big-choice" onClick={() => go('#/player')}>
-        <b>{auth.isDm ? 'Player View' : 'My Character Sheet'}</b>
-        <span>{auth.isDm ? 'Preview sheets as a player' : 'Open your live synced character'}</span>
-      </button>
+        <Divider />
 
-      {auth.isDm && (
-        <button className="big-choice dm" onClick={() => go('#/dm')}>
-          <b>Dungeon Master Sanctum</b>
-          <span>Live party dashboard, Equipment Dossier &amp; Secret Notes</span>
-        </button>
-      )}
+        {auth.syncError && (
+          <div className="alert-box danger mb-md">
+            <Icon name="warn" size={15} />
+            <span>{auth.syncError}</span>
+            <Btn kind="small ghost" icon="refresh" onClick={refreshData}>Retry</Btn>
+          </div>
+        )}
 
-      <p className="footer-note">Connected live to Supabase · changes sync across phones</p>
+        <div className="portal-grid">
+          <button type="button" className="portal-card" onClick={() => go('#/player')}>
+            <div className="portal-ico">
+              <Icon name="overview" size={24} />
+            </div>
+            <div className="portal-copy">
+              <b>{auth.isDm ? 'Player Character Roster' : 'My Character Sheets'}</b>
+              <span>{auth.isDm ? 'Preview and inspect sheets from the player perspective' : 'Open your live synchronized Tamrielic character folio'}</span>
+            </div>
+            <Icon name="forward" size={18} className="portal-arrow" />
+          </button>
+
+          {auth.isDm && (
+            <button type="button" className="portal-card dm" onClick={() => go('#/dm')}>
+              <div className="portal-ico gold">
+                <Icon name="crown" size={24} />
+              </div>
+              <div className="portal-copy">
+                <b>Dungeon Master Sanctum</b>
+                <span>Live party overview, Equipment Dossier, Homebrew Forge &amp; Secret Notes</span>
+              </div>
+              <Icon name="forward" size={18} className="portal-arrow" />
+            </button>
+          )}
+        </div>
+
+        <p className="footer-note">Connected live to Supabase · Changes synchronize automatically across devices</p>
+      </main>
     </div>
   )
 }
@@ -203,65 +269,146 @@ function PlayerPicker({ auth }) {
   }
 
   return (
-    <div className="page">
-      <header className="top-bar">
-        <button className="back" onClick={() => go('#/')} aria-label="Home">‹</button>
-        <h1>{auth.profile?.name}'s Characters</h1>
-        <Btn kind="small" onClick={signOut}>Switch</Btn>
+    <div className="shell">
+      <header className="app-bar">
+        <div className="app-bar-inner">
+          <div className="app-bar-left">
+            <button type="button" className="back-btn" onClick={() => go('#/')} aria-label="Home">
+              <Icon name="back" size={18} />
+            </button>
+            <div className="app-bar-titles">
+              <h1>{auth.profile?.name}&apos;s Roster</h1>
+              <small>{chars.length} {chars.length === 1 ? 'Character' : 'Characters'}</small>
+            </div>
+          </div>
+          <div className="app-bar-right">
+            <Btn kind="gold small" icon="plus" onClick={handleCreate} disabled={creating}>
+              {creating ? 'Creating…' : 'New Character'}
+            </Btn>
+            <Btn kind="ghost small" icon="signOut" onClick={signOut}>Switch</Btn>
+          </div>
+        </div>
       </header>
 
-      {auth.dataLoading && <p className="empty">Loading your folio…</p>}
-
-      <div className="picker">
-        {chars.map((c) => {
-          const st = hpStatus(c.hp)
-          return (
-            <button key={c.id} className="pick" onClick={() => go(`#/player/${c.id}`)}>
-              <div className="avatar">{c.bio.portrait ? <img src={c.bio.portrait} alt="" /> : (c.name || '?')[0]}</div>
-              <div className="pick-text">
-                <b>{c.name}</b>
-                <small>{[c.race, c.class, `Lv ${c.level}`].filter(Boolean).join(' · ') || 'New Adventurer'}</small>
-                <small>Player: {c.player || auth.profile?.name || '—'}</small>
-              </div>
-              <span className={`badge ${st.key}`}>{c.hp.current}/{c.hp.max}</span>
-            </button>
-          )
-        })}
-
-        {!auth.dataLoading && chars.length === 0 && (
-          <div className="section">
-            <p className="empty">
-              No character is assigned to <b>{auth.profile?.name}</b> yet. Create a new character below, or ask Afshin (the DM) to assign your hero to you.
-            </p>
+      <main className="page medium-page">
+        {auth.syncError && (
+          <div className="alert-box danger mb-md">
+            <Icon name="warn" size={15} />
+            <span>{auth.syncError}</span>
+            <Btn kind="small ghost" icon="refresh" onClick={refreshData}>Retry</Btn>
           </div>
         )}
 
-        <Btn kind="add" onClick={handleCreate} disabled={creating}>
-          {creating ? 'Creating…' : '＋ Create New Character'}
-        </Btn>
-      </div>
+        {auth.dataLoading && (
+          <div className="loading-strip">
+            <Icon name="refresh" size={16} className="spin" />
+            <span>Loading your folio from Tamriel…</span>
+          </div>
+        )}
+
+        {!auth.dataLoading && chars.length === 0 ? (
+          <div className="panel">
+            <EmptyState
+              icon="overview"
+              title={`No character assigned to ${auth.profile?.name} yet`}
+              hint="Create a new character below, or ask Afshin (the DM) to assign your hero to your player profile."
+              action={
+                <Btn kind="gold" icon="plus" onClick={handleCreate} disabled={creating}>
+                  {creating ? 'Creating…' : 'Create New Character'}
+                </Btn>
+              }
+            />
+          </div>
+        ) : (
+          <div className="roster-grid">
+            {chars.map((c) => {
+              const st = hpStatus(c.hp)
+              const pct = clamp((num(c.hp.current) / Math.max(1, num(c.hp.max))) * 100, 0, 100)
+              const standing = STANDINGS.find((s) => s.value === c.standing)
+              return (
+                <button
+                  type="button"
+                  key={c.id}
+                  className={`roster-card state-${st.key}`}
+                  onClick={() => go(`#/player/${c.id}`)}
+                >
+                  <div className="roster-top">
+                    <div className="avatar md">
+                      {c.bio.portrait ? <img src={c.bio.portrait} alt="" /> : <span>{(c.name || '?')[0]}</span>}
+                    </div>
+                    <div className="roster-id">
+                      <b>{c.name || 'Unnamed Adventurer'}</b>
+                      <small>{[c.race, c.class, c.level ? `Lv ${c.level}` : ''].filter(Boolean).join(' · ') || 'New Adventurer'}</small>
+                      {c.birthsign && <small className="muted"><Icon name="constellation" size={11} /> {c.birthsign}</small>}
+                    </div>
+                    <Badge tone={st.key === 'healthy' ? 'good' : st.key === 'bloodied' ? 'warn' : 'danger'}>
+                      {st.label}
+                    </Badge>
+                  </div>
+
+                  <div className="roster-hp-bar">
+                    <span className={`fill state-${st.key}`} style={{ width: `${pct}%` }} />
+                  </div>
+
+                  <div className="roster-metrics num">
+                    <span><Icon name="health" size={12} className="txt-health" /> {c.hp.current}/{c.hp.max}</span>
+                    <span><Icon name="shield" size={12} className="txt-silver" /> AC {c.ac}</span>
+                    <span><Icon name="stress" size={12} className="txt-amber" /> {c.stress}</span>
+                    <span><Icon name="resolve" size={12} className="txt-stamina" /> {c.resolve}</span>
+                    {standing && <span className="roster-standing">{standing.label}</span>}
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </main>
     </div>
   )
 }
 
-function DmGate({ id, auth }) {
+function DmGate({ id, tabParam, auth }) {
   if (!auth.isDm) {
     return (
-      <div className="page home">
-        <header className="top-bar">
-          <button className="back" onClick={() => go('#/')} aria-label="Home">‹</button>
-          <h1>Dungeon Master Sanctum</h1>
+      <div className="shell">
+        <header className="app-bar">
+          <div className="app-bar-inner">
+            <div className="app-bar-left">
+              <button type="button" className="back-btn" onClick={() => go('#/')} aria-label="Home">
+                <Icon name="back" size={18} />
+              </button>
+              <h1>Dungeon Master Sanctum</h1>
+            </div>
+          </div>
         </header>
-        <div className="section">
-          <h3>Restricted Area</h3>
-          <p className="warn">You are currently entered as Player ({auth.profile?.name}). Tap Switch to enter as Dungeon Master.</p>
-          <Btn onClick={() => { signOut(); go('#/') }}>Switch Account</Btn>
-        </div>
+        <main className="page narrow-page">
+          <div className="panel">
+            <EmptyState
+              icon="lock"
+              title="Restricted Sanctum"
+              hint={`You are currently entered as Player (${auth.profile?.name}). Switch accounts to enter with the DM passphrase.`}
+              action={
+                <Btn kind="gold" icon="signOut" onClick={() => { signOut(); go('#/') }}>
+                  Switch Account
+                </Btn>
+              }
+            />
+          </div>
+        </main>
       </div>
     )
   }
   if (id) {
-    return <CharacterSheet charId={id} mode="dm" onBack={() => go('#/dm')} backLabel="Dashboard" dmTools={<DmTools charId={id} />} />
+    return (
+      <CharacterSheet
+        charId={id}
+        initialTab={tabParam}
+        mode="dm"
+        onBack={() => go('#/dm')}
+        backLabel="Sanctum"
+        dmTools={<DmTools charId={id} />}
+      />
+    )
   }
   return <DmDashboard onOpen={(cid) => go(`#/dm/${cid}`)} onHome={() => go('#/')} />
 }

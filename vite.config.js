@@ -10,16 +10,16 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifestFilename: 'manifest.json',
-      includeAssets: ['icons/apple-touch-icon.png', 'art/*.png', 'art/*.jpg'],
+      includeAssets: ['icons/apple-touch-icon.png'],
       manifest: {
         id: '/vissions-of-nirn/',
         name: "Nirn Adventurer's Folio",
         short_name: 'Nirn Folio',
-        description: "Weathered Explorer's Folio - character sheets and DM panel for our Nirn campaign.",
-        theme_color: '#1b130d',
-        background_color: '#d9c8ab',
+        description: "Elder Scrolls RPG character companion and Dungeon Master sanctum for our Nirn campaign.",
+        theme_color: '#0C0D10',
+        background_color: '#0C0D10',
         display: 'standalone',
-        orientation: 'portrait',
+        orientation: 'any',
         start_url: '/vissions-of-nirn/',
         scope: '/vissions-of-nirn/',
         icons: [
@@ -29,7 +29,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,png,jpg,woff,woff2,json}'],
+        globPatterns: ['**/*.{js,css,html,png,jpg,svg,woff,woff2,json}'],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
       },
     }),
