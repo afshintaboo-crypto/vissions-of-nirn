@@ -1,11 +1,19 @@
 // ---------------------------------------------------------------
 // OverviewTab.jsx - At-a-glance Character Dossier & Quick Actions
 // ---------------------------------------------------------------
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { Section, Field, Btn, StatTile, Badge, Pips, ResourceBar } from '../ui.jsx'
 import { HpBar, StressMeter, ResolveMeter } from '../art.jsx'
 import { Icon } from '../icons.jsx'
 import { rollD20, rollFormula } from '../dice.js'
+import { useDb } from '../db.js'
+import { useAuth, useFeatureAdmin } from '../store.js'
+import {
+  resolveCharacterFeatures, resolveResourcePools, computeCharacterModifiers,
+} from '../featureEngine.js'
+import AbilityCard from '../components/AbilityCard.jsx'
+import FeatureEditorModal from '../components/FeatureEditorModal.jsx'
+import RestModal from '../components/RestModal.jsx'
 import {
   SKILLS, STANDINGS, STRESS_MAX, RESOLVE_MAX, STRESS_THRESHOLDS,
   abilityMod, fmtMod, profBonus, skillBonus, hpStatus,
@@ -16,10 +24,54 @@ import {
 export default function OverviewTab({ char, edit, onJumpTab }) {
   const [editingId, setEditingId] = useState(false)
   const [hpAmt, setHpAmt] = useState('')
+  const [editingFeature, setEditingFeature] = useState(null)
+  const [restOpen, setRestOpen] = useState(null)
+  const { isDm } = useAuth()
+  const { customFeatures, campaignOverrides } = useFeatureAdmin()
+  const { data: baseFeatures } = useDb('features_2014', true)
+
+  const featureCatalog = useMemo(
+    () => [...(baseFeatures || []), ...(customFeatures || [])],
+    [baseFeatures, customFeatures]
+  )
+  const resolvedFeatures = useMemo(
+    () => resolveCharacterFeatures(char, featureCatalog, { campaignOverrides, isDm }),
+    [char, featureCatalog, campaignOverrides, isDm]
+  )
+  const pools = useMemo(() => resolveResourcePools(char, resolvedFeatures), [char, resolvedFeatures])
+  const mods = useMemo(() => computeCharacterModifiers(char, resolvedFeatures), [char, resolvedFeatures])
+
+  const quickAbilities = useMemo(() => {
+    const pinned = resolvedFeatures.filter((f) => f.pinned)
+    const activeIds = new Set((char.activeEffects || []).map((e) => e.featureId))
+    const prioritized = resolvedFeatures.filter((f) => {
+      if (f.pinned) return true
+      if (activeIds.has(f.id)) return true
+      if (f.resourcePool && pools[f.resourcePool]) return true
+      if (f.tempEffect) return true
+      if (f.origin === 'racial' && f.actionType !== 'Passive') return true
+      return false
+    })
+    const combined = [...pinned, ...prioritized.filter((f) => !f.pinned)]
+    return combined.slice(0, 8)
+  }, [resolvedFeatures, pools, char.activeEffects])
+
+  const togglePin = (f) => {
+    edit((d) => {
+      if (!d.featurePinned) d.featurePinned = []
+      if (d.featurePinned.includes(f.id)) {
+        d.featurePinned = d.featurePinned.filter((x) => x !== f.id)
+      } else {
+        d.featurePinned.push(f.id)
+      }
+    })
+  }
 
   const pb = profBonus(char.level)
-  const init = abilityMod(char.abilities.dex)
-  const passivePerc = 10 + skillBonus(char, SKILLS.find((s) => s.key === 'perception'))
+  const init = abilityMod(char.abilities.dex) + mods.initBonus + (mods.jackOfAllTrades ? Math.floor(pb / 2) : mods.remarkableAthlete ? Math.ceil(pb / 2) : 0)
+  const passivePerc = 10 + skillBonus(char, SKILLS.find((s) => s.key === 'perception'), mods)
+  const effectiveAc = num(char.ac) + mods.acBonus
+  const effectiveWalk = num(char.speeds?.walk, 30) + mods.walkSpeedBonus
   const hpSt = hpStatus(char.hp)
   const canCast = hasSpellcasting(char)
   const spellMod = abilityMod(char.abilities[char.magic?.ability || 'int'])
@@ -91,13 +143,17 @@ export default function OverviewTab({ char, edit, onJumpTab }) {
                   ].filter(Boolean).join(' · ')}
                 </p>
               </div>
-              <Btn
-                kind={editingId ? 'gold small' : 'ghost small'}
-                icon={editingId ? 'check' : 'edit'}
-                onClick={() => setEditingId((v) => !v)}
-              >
-                {editingId ? 'Done' : 'Edit Identity'}
-              </Btn>
+              <div className="row-inline">
+                <Btn kind="ghost small" icon="moon" onClick={() => setRestOpen('short')}>Short Rest</Btn>
+                <Btn kind="gold small" icon="sun" onClick={() => setRestOpen('long')}>Long Rest</Btn>
+                <Btn
+                  kind={editingId ? 'gold small' : 'ghost small'}
+                  icon={editingId ? 'check' : 'edit'}
+                  onClick={() => setEditingId((v) => !v)}
+                >
+                  {editingId ? 'Done' : 'Edit Identity'}
+                </Btn>
+              </div>
             </div>
 
             <div className="id-hero-tags">
@@ -162,7 +218,8 @@ export default function OverviewTab({ char, edit, onJumpTab }) {
       <div className="stat-strip span-full">
         <StatTile
           label="Armor Class"
-          value={char.ac}
+          value={effectiveAc}
+          sub={mods.acBonus ? `Base ${char.ac} ${mods.acBonus > 0 ? `+${mods.acBonus}` : mods.acBonus} temp` : undefined}
           icon="shield"
           accent="silver"
           onClick={() => onJumpTab('combat')}
@@ -171,15 +228,16 @@ export default function OverviewTab({ char, edit, onJumpTab }) {
         <StatTile
           label="Initiative"
           value={fmtMod(init)}
-          sub="Click to roll"
+          sub={mods.initAdvantage ? 'Advantage · Click to roll' : 'Click to roll'}
           icon="d20"
           accent="gold"
           onClick={() => rollD20(init, 'Initiative')}
         />
         <StatTile
           label="Speed"
-          value={`${num(char.speeds?.walk, 30)} ft`}
+          value={`${effectiveWalk} ft`}
           sub={[
+            mods.walkSpeedBonus ? `+${mods.walkSpeedBonus} ft bonus` : '',
             num(char.speeds?.fly) > 0 ? `Fly ${char.speeds.fly}` : '',
             num(char.speeds?.swim) > 0 ? `Swim ${char.speeds.swim}` : '',
             num(char.speeds?.climb) > 0 ? `Climb ${char.speeds.climb}` : '',
@@ -339,8 +397,53 @@ export default function OverviewTab({ char, edit, onJumpTab }) {
         </Section>
       </div>
 
-      {/* Right Column: Quick Actions, Active Conditions & Standing */}
+      {/* Right Column: Quick Abilities, Quick Actions, Active Conditions & Standing */}
       <div className="col-stack">
+        <Section
+          title="Quick Abilities & Resources"
+          icon="award"
+          right={<Btn kind="ghost small" onClick={() => onJumpTab('magic')}>All Abilities</Btn>}
+        >
+          {(char.activeEffects?.length || 0) > 0 && (
+            <div className="active-effects-strip mb-sm">
+              {char.activeEffects.map((eff) => (
+                <div key={eff.id} className="active-eff-pill">
+                  <Icon name="flame" size={12} />
+                  <span><b>{eff.label}</b>{eff.duration ? ` · ${eff.duration}` : ''}</span>
+                  <button
+                    type="button"
+                    onClick={() => edit((d) => { d.activeEffects = (d.activeEffects || []).filter((x) => x.id !== eff.id) })}
+                    title="End effect"
+                    aria-label={`End ${eff.label}`}
+                  >
+                    <Icon name="close" size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {quickAbilities.length === 0 ? (
+            <p className="muted-inline">No active or limited-use abilities pinned yet. Pin abilities from Magic &amp; Abilities.</p>
+          ) : (
+            <div className="quick-abilities-grid">
+              {quickAbilities.map((f) => (
+                <AbilityCard
+                  key={f.id}
+                  feature={f}
+                  pool={f.resourcePool ? pools[f.resourcePool] : null}
+                  char={char}
+                  edit={edit}
+                  compact
+                  isDm={isDm}
+                  onEditFeature={setEditingFeature}
+                  onTogglePin={togglePin}
+                />
+              ))}
+            </div>
+          )}
+        </Section>
+
         <Section
           title="Frequent Actions & Attacks"
           icon="combat"
@@ -466,6 +569,29 @@ export default function OverviewTab({ char, edit, onJumpTab }) {
           {char.favorNote && <p className="favor-quote">“{char.favorNote}”</p>}
         </Section>
       </div>
+
+      {editingFeature && (
+        <FeatureEditorModal
+          feature={editingFeature}
+          pool={editingFeature.resourcePool ? pools[editingFeature.resourcePool] : null}
+          char={char}
+          edit={edit}
+          isDm={isDm}
+          onClose={() => setEditingFeature(null)}
+        />
+      )}
+
+      {restOpen && (
+        <RestModal
+          char={char}
+          edit={edit}
+          pools={pools}
+          catalog={featureCatalog}
+          isDm={isDm}
+          initialType={restOpen}
+          onClose={() => setRestOpen(null)}
+        />
+      )}
     </div>
   )
 }

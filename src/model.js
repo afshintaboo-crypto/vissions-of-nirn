@@ -75,14 +75,25 @@ export const fmtMod = (n) => (n >= 0 ? `+${n}` : `${n}`)
 export const profBonus = (level) => 2 + Math.floor((clamp(num(level, 1), 1, 20) - 1) / 4)
 
 // skill proficiency: 0 = none, 1 = proficient, 2 = expertise
-export function skillBonus(char, skill) {
+export function skillBonus(char, skill, mods = null) {
   const mod = abilityMod(char.abilities[skill.ability])
-  return mod + num(char.skills?.[skill.key], 0) * profBonus(char.level)
+  const prof = num(char.skills?.[skill.key], 0)
+  const pb = profBonus(char.level)
+  let bonus = mod + prof * pb
+  if (prof === 0 && mods) {
+    if (mods.jackOfAllTrades) bonus += Math.floor(pb / 2)
+    else if (mods.remarkableAthlete && ['str', 'dex', 'con'].includes(skill.ability)) {
+      bonus += Math.ceil(pb / 2)
+    }
+  }
+  return bonus
 }
 
-export function saveBonus(char, abilityKey) {
+export function saveBonus(char, abilityKey, mods = null) {
   const mod = abilityMod(char.abilities[abilityKey])
-  return mod + (char.saves?.[abilityKey] ? profBonus(char.level) : 0)
+  const pb = profBonus(char.level)
+  const isProf = Boolean(char.saves?.[abilityKey]) || Boolean(mods?.diamondSoul) || Boolean(mods?.saveProficiencies?.has?.(abilityKey))
+  return mod + (isProf ? pb : 0) + num(mods?.allSavesBonus, 0)
 }
 
 // ---------- HP ----------
@@ -394,6 +405,14 @@ export function emptyCharacter() {
       tenets: [], blessings: [],
       afflictions: [],
     },
+    resources: {},
+    activeEffects: [],
+    featureChoices: {},
+    featureConfig: { optionalFeatures: {}, hiddenIds: [] },
+    featureOverrides: {},
+    featurePinned: [],
+    featureNotes: {},
+    featureLog: [],
     gear: {
       septims: 0,
       armor: [], weapons: [], relics: [],

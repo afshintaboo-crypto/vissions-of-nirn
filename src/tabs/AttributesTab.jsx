@@ -6,6 +6,9 @@ import { Section, StatTile, TextArea, Chips, ListEditor, SearchInput } from '../
 import { Medallion } from '../art.jsx'
 import { Icon } from '../icons.jsx'
 import { rollD20 } from '../dice.js'
+import { useDb } from '../db.js'
+import { useAuth, useFeatureAdmin } from '../store.js'
+import { resolveCharacterFeatures, computeCharacterModifiers } from '../featureEngine.js'
 import {
   ABILITIES, SKILLS, abilityMod, fmtMod, profBonus,
   skillBonus, saveBonus, blank, num, syncAllWeaponsToAttacks,
@@ -16,10 +19,24 @@ const PROF_LABEL = ['Untrained', 'Proficient', 'Expertise']
 export default function AttributesTab({ char, edit }) {
   const [skillQuery, setSkillQuery] = useState('')
   const [skillFilter, setSkillFilter] = useState('all') // 'all' | 'trained' | 'expert'
+  const { isDm } = useAuth()
+  const { customFeatures, campaignOverrides } = useFeatureAdmin()
+  const { data: baseFeatures } = useDb('features_2014', true)
+
+  const featureCatalog = useMemo(
+    () => [...(baseFeatures || []), ...(customFeatures || [])],
+    [baseFeatures, customFeatures]
+  )
+  const resolvedFeatures = useMemo(
+    () => resolveCharacterFeatures(char, featureCatalog, { campaignOverrides, isDm }),
+    [char, featureCatalog, campaignOverrides, isDm]
+  )
+  const mods = useMemo(() => computeCharacterModifiers(char, resolvedFeatures), [char, resolvedFeatures])
+
   const pb = profBonus(char.level)
   const ft = char.features
 
-  const passive = (key) => 10 + skillBonus(char, SKILLS.find((s) => s.key === key))
+  const passive = (key) => 10 + skillBonus(char, SKILLS.find((s) => s.key === key), mods)
 
   const filteredSkills = useMemo(() => {
     const q = skillQuery.trim().toLowerCase()
@@ -59,7 +76,7 @@ export default function AttributesTab({ char, edit }) {
               })}
               onToggleSave={() => edit((d) => { d.saves[a.key] = !d.saves[a.key] })}
               onRollCheck={() => rollD20(abilityMod(char.abilities[a.key]), `${a.name} Check`)}
-              onRollSave={() => rollD20(saveBonus(char, a.key), `${a.name} Saving Throw`)}
+              onRollSave={() => rollD20(saveBonus(char, a.key, mods), `${a.name} Saving Throw`)}
             />
           ))}
         </div>
@@ -106,8 +123,8 @@ export default function AttributesTab({ char, edit }) {
           {filteredSkills.map((s) => {
             const lvl = num(char.skills?.[s.key], 0)
             const abMod = abilityMod(char.abilities[s.ability])
-            const bonus = lvl * pb
-            const total = abMod + bonus
+            const total = skillBonus(char, s, mods)
+            const bonus = total - abMod
             return (
               <div key={s.key} className={`skill-row lvl-${lvl}`} role="listitem">
                 <button

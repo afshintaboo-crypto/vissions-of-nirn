@@ -77,6 +77,11 @@ import {
   History,
   EyeOff,
   Sliders,
+  Music,
+  Hand,
+  PawPrint,
+  Pin,
+  PinOff,
 } from 'lucide-react'
 
 const SVG_BASE = {
@@ -278,6 +283,19 @@ const LUCIDE_MAP = {
   history: History,
   eyeOff: EyeOff,
   sliders: Sliders,
+  lyre: Music,
+  fist: Hand,
+  paw: PawPrint,
+  rune: Sparkles,
+  crossedSwords: Swords,
+  wand: Wand2,
+  elixir: FlaskConical,
+  lightning: Zap,
+  heart: Heart,
+  relic: Crown,
+  pin: Pin,
+  pinOff: PinOff,
+  undo: RotateCcw,
 
   // Utility UI
   search: Search,

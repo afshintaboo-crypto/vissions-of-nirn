@@ -32,6 +32,8 @@ let state = {
   customSpells: [],
   spellOverrides: {},
   spellAuditLog: [],
+  customFeatures: [],
+  featureOverrides: {},
   syncError: '',
   saveStatus: 'idle', // 'idle' | 'saving' | 'saved' | 'error'
   lastSavedAt: null,
@@ -90,11 +92,13 @@ async function loadAllData() {
     let customSpells = []
     let spellOverrides = {}
     let spellAuditLog = []
+    let customFeatures = []
+    let featureOverrides = {}
     const profRes = await supabase.from('profiles').select('id, name, role').order('name')
     const profiles = profRes.data || []
 
-    // Load spell records (custom spells & overrides) for both DM & players
-    // Players receive filtered view via resolveSpellCatalog (hidden spells stripped).
+    // Load spell & feature records for both DM & players
+    // Players receive filtered view via resolveSpellCatalog / resolveCharacterFeatures.
     const eqRes = await supabase.from('dm_custom_equipment').select('id, data').order('created_at', { ascending: false })
     if (eqRes.data) {
       for (const r of eqRes.data) {
@@ -107,6 +111,11 @@ async function loadAllData() {
           spellOverrides[targetId] = d
         } else if (r.id.startsWith('spell_audit_')) {
           if (isDm) spellAuditLog.push(d)
+        } else if (r.id.startsWith('feature_custom_')) {
+          customFeatures.push(d)
+        } else if (r.id.startsWith('feature_override_')) {
+          const targetId = d._targetFeatureId || r.id.replace(/^feature_override_/, '')
+          featureOverrides[targetId] = d
         } else if (isDm) {
           customEquipment.push(d)
         }
@@ -129,6 +138,8 @@ async function loadAllData() {
       customSpells,
       spellOverrides,
       spellAuditLog,
+      customFeatures,
+      featureOverrides,
       dataLoading: false,
       syncError: '',
     }
@@ -372,6 +383,14 @@ export function useSpellAdmin() {
   }
 }
 
+export function useFeatureAdmin() {
+  const s = useSyncExternalStore(subscribe, () => state)
+  return {
+    customFeatures: s.customFeatures || [],
+    campaignOverrides: s.featureOverrides || {},
+  }
+}
+
 export function useSaveState() {
   const s = useSyncExternalStore(subscribe, () => state)
   return { status: s.saveStatus, lastSavedAt: s.lastSavedAt, syncError: s.syncError }
@@ -524,6 +543,47 @@ export async function clearSpellOverride(targetSpellId, spellName = '') {
   const { error } = await supabase.from('dm_custom_equipment').delete().eq('id', recId)
   if (error) console.warn('Clear spell override error:', error.message)
   await logSpellAudit('Revert Override', spellName || targetSpellId, 'Restored official baseline')
+}
+
+export async function saveCustomFeature(feature) {
+  const recId = feature.id?.startsWith('feature_custom_') ? feature.id : `feature_custom_${feature.id || Date.now()}`
+  const rec = { ...feature, id: recId, origin: feature.origin || 'custom', updatedAt: new Date().toISOString() }
+  const idx = (state.customFeatures || []).findIndex((x) => x.id === recId)
+  const next = idx !== -1
+    ? state.customFeatures.map((x, i) => (i === idx ? rec : x))
+    : [rec, ...(state.customFeatures || [])]
+  state = { ...state, customFeatures: next }
+  emit()
+  const { error } = await supabase.from('dm_custom_equipment').upsert({ id: recId, data: rec })
+  if (error) console.warn('Save custom feature error:', error.message)
+  return rec
+}
+
+export async function deleteCustomFeature(id) {
+  state = { ...state, customFeatures: (state.customFeatures || []).filter((x) => x.id !== id) }
+  emit()
+  const { error } = await supabase.from('dm_custom_equipment').delete().eq('id', id)
+  if (error) console.warn('Delete custom feature error:', error.message)
+}
+
+export async function saveFeatureOverride(targetFeatureId, patch) {
+  const recId = `feature_override_${targetFeatureId}`
+  const prev = state.featureOverrides?.[targetFeatureId] || {}
+  const merged = { ...prev, ...patch, _targetFeatureId: targetFeatureId, updatedAt: new Date().toISOString() }
+  state = { ...state, featureOverrides: { ...(state.featureOverrides || {}), [targetFeatureId]: merged } }
+  emit()
+  const { error } = await supabase.from('dm_custom_equipment').upsert({ id: recId, data: merged })
+  if (error) console.warn('Save feature override error:', error.message)
+}
+
+export async function clearFeatureOverride(targetFeatureId) {
+  const recId = `feature_override_${targetFeatureId}`
+  const next = { ...(state.featureOverrides || {}) }
+  delete next[targetFeatureId]
+  state = { ...state, featureOverrides: next }
+  emit()
+  const { error } = await supabase.from('dm_custom_equipment').delete().eq('id', recId)
+  if (error) console.warn('Clear feature override error:', error.message)
 }
 
 export async function bulkUpdateSpellStatus(spellList, status) {
